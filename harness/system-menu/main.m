@@ -85,6 +85,10 @@ SGLyricsProvider *SGLyricsProviderFor(NSString *key) { return nil; }
 NSString *SGLyricsCreditFor(NSString *trackID) { return nil; }
 // The lyrics source picker's offers and timing (PlayerMenu.m's Lyrics Source row), and its panel: none here.
 SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
+// Lyrics timing (PlayerMenu.m): no lines, so the menu offers no Lyrics timing.
+NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
+NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
+void SGLyricsSetTrackOffsetMs(NSString *trackID, NSInteger ms) {}
 void SGLyricsAskOffers(NSString *trackID) {}
 NSNotificationName const SGLyricsOffersDidChangeNotification = @"SGLyricsOffersDidChangeNotification";
 void SGPresentPopover(UIViewController *panel, UIView *from) { NSLog(@"[harness] popover %@", NSStringFromClass(panel.class)); }
@@ -507,7 +511,7 @@ static void pick(NSString *title) {
 }
 
 - (UIButton *)front {
-    for (UIView *view in self.more.subviews) if ([NSStringFromClass(view.class) isEqualToString:@"SGRMenuFront"]) return (UIButton *)view;
+    for (UIView *view in self.more.subviews) if ([NSStringFromClass(view.class) isEqualToString:@"SGR26MenuFront"]) return (UIButton *)view;
     return nil;
 }
 
@@ -785,7 +789,7 @@ static NSArray<NSString *> *quickTitles(void) {
                     after(0.6, ^{
                         check(self.view.window.windowLevel > [self.front.window windowLevel] - 1 && !self.sheetWindow, @"the sheet closed, nothing of the mod's stays over the player");
                         UIWindow *host = nil;
-                        for (UIWindow *window in self.view.window.windowScene.windows) if ([NSStringFromClass(window.class) isEqualToString:@"SGRSheetWindow"]) host = window;
+                        for (UIWindow *window in self.view.window.windowScene.windows) if ([NSStringFromClass(window.class) isEqualToString:@"SGR26SheetWindow"]) host = window;
                         check(host.windowLevel < self.view.window.windowLevel, [NSString stringWithFormat:@"the mod's window is back under the app's (level %.0f)", host.windowLevel]);
                         finish();
                     });

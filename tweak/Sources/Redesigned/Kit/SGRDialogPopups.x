@@ -190,8 +190,9 @@ static NSString *trimmed(NSString *text) {
 
 static NSString *titleOfButton(UIView *button) {
     __block NSString *title = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (!title.length && [v isKindOfClass:UILabel.class]) title = trimmed(((UILabel *)v).text);
+    SGFirstView(button, ^BOOL(UIView *v) {
+        if ([v isKindOfClass:UILabel.class]) title = trimmed(((UILabel *)v).text);
+        return title.length > 0;
     });
     return title.length ? title : trimmed(button.accessibilityLabel);
 }
@@ -396,6 +397,15 @@ static void abandon(UIWindow *window) {
 // The view that carries the card: the white ScrollView itself, or for the location dialog the element view that holds the card and Cancel.
 static UIView *hostOf(UIView *view) {
     NSString *ident = view.accessibilityIdentifier;
+    // Only the edit-card confirmation gets this Encore Dialog treatment; other
+    // Encore alerts may use different button layouts or actions.
+    if ([ident isEqualToString:@"Encore.Dialog"]) {
+        BOOL discarding = SGFirstView(view, ^BOOL(UIView *sub) {
+            return [sub isKindOfClass:UILabel.class] && [((UILabel *)sub).text isEqualToString:@"Are you sure?"];
+        }) != nil;
+        return discarding ? view : nil;
+    }
+    if ([ident isEqualToString:@"GenAlpha.KidAccountCreation.CloseConfirmationDialog"]) return view;
     if ([ident isEqualToString:@"PopUp.Dialog"] || [ident isEqualToString:@"PlaylistsProfileVisibility.MakePublicDialog"]) return view;
     if ([ident isEqualToString:@"PopUpConfirmationDialog"]) {
         UIView *parent = view.superview;
@@ -429,8 +439,9 @@ static BOOL dialogWindow(UIWindow *window) {
 
 static UIView *dialogIn(UIWindow *window) {
     __block UIView *host = nil;
-    SGForEachView(window, ^(UIView *view) {
-        if (!host && view.accessibilityIdentifier.length) host = hostOf(view);
+    SGFirstView(window, ^BOOL(UIView *view) {
+        if (view.accessibilityIdentifier.length) host = hostOf(view);
+        return host != nil;
     });
     return host;
 }

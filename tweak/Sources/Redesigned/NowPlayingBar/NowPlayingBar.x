@@ -30,6 +30,9 @@
 #import "Settings/SGMarquee.h"
 #import "NowPlayingBar.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/TabBarGeometry.h"
+#import "Redesigned/Pages/Pages.h"
+#import "Redesigned/Player/Player.h"
 
 static const CGFloat kCardRadius = 24;
 // The strip's pane is this much smaller than the strip at each end, so a gap parts it from the card's glass.
@@ -47,6 +50,10 @@ static __weak UIView *sg_progress;
 static __weak UIViewController *sg_container;
 // The container's view while it stands in the minimized tab bar's row, below the page that holds it.
 static __weak UIView *sg_inline;
+
+UIView *SGRNowPlayingBarGlassPane(void) {
+    return sg_cardGlass.window ? sg_cardGlass : nil;
+}
 
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     UIView *glass = sg_cardGlass;
@@ -81,10 +88,19 @@ static BOOL inStrip(UIView *view, UIView *root) {
     return NO;
 }
 
+// SGForEachView over `view`, leaving out each strip under `root` and what is in it, the views inStrip(v, root) says
+// yes to, without asking that of every view on the way up. A YES from `fn` ends the walk.
+static BOOL eachOutsideStrip(UIView *view, UIView *root, BOOL (^fn)(UIView *view)) {
+    if (view != root && isStrip(view)) return NO;
+    if (fn(view)) return YES;
+    for (UIView *sub in view.subviews) {
+        if (eachOutsideStrip(sub, root, fn)) return YES;
+    }
+    return NO;
+}
+
 static UIView *stripIn(UIView *root) {
-    __block UIView *strip = nil;
-    SGForEachView(root, ^(UIView *v) { if (!strip && isStrip(v)) strip = v; });
-    return strip;
+    return SGFirstView(root, ^BOOL(UIView *v) { return isStrip(v); });
 }
 
 // The listener's avatar at the strip's right end: a small round SwiftUI view (24pt, r=12) whose fill is the
@@ -103,7 +119,7 @@ static void stripBar(UIView *view) {
     if (SGRIsStripAvatar(view)) return;
     if ([view isKindOfClass:UIVisualEffectView.class]) return;
     if (!SGKeepsColor(view)) view.layer.backgroundColor = NULL;
-    if ([view.layer isKindOfClass:CAGradientLayer.class] || [NSStringFromClass(view.class) containsString:@"GradientView"]) view.hidden = YES;
+    if ([view.layer isKindOfClass:CAGradientLayer.class] || SGClassNamed(view.class, @"GradientView")) view.hidden = YES;
     for (CALayer *layer in view.layer.sublayers) {
         if ([layer isKindOfClass:CAGradientLayer.class]) layer.hidden = YES;
     }
@@ -114,12 +130,12 @@ static void stripBar(UIView *view) {
 // is not a button), never anything in the strip. Nil when neither is there.
 static UIView *trackMarker(UIView *bar) {
     __block UIView *info = nil, *artwork = nil;
-    SGForEachView(bar, ^(UIView *v) {
-        if (info || inStrip(v, bar)) return;
+    eachOutsideStrip(bar, bar, ^BOOL(UIView *v) {
         if (SGClassNamed(v.class, @"InformationContainer")) info = v;
         CGSize size = v.bounds.size;
         BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
         if (!artwork && square && ![v isKindOfClass:UIControl.class]) artwork = v;
+        return info != nil;
     });
     return info ?: artwork;
 }
@@ -151,13 +167,14 @@ static UIView *chooseCard(UIView *bar, UIView *marker) {
 // Fallback when nothing is painted: the box around artwork, text and the small buttons.
 static CGRect contentBounds(UIView *bar, UIView *target) {
     __block CGRect box = CGRectNull;
-    SGForEachView(bar, ^(UIView *v) {
-        if (v.hidden || v.alpha == 0 || inStrip(v, bar)) return;
+    eachOutsideStrip(bar, bar, ^BOOL(UIView *v) {
+        if (v.hidden || v.alpha == 0) return NO;
         CGFloat width = v.bounds.size.width;
         BOOL content = ([v isKindOfClass:UIImageView.class] && width >= 20 && width <= 120)
             || [v isKindOfClass:UILabel.class]
             || ([v isKindOfClass:UIControl.class] && width <= 100);
         if (content) box = CGRectUnion(box, SGFrameIn(v, target));
+        return NO;
     });
     return CGRectIsNull(box) ? box : CGRectInset(box, -10, -8);
 }
@@ -167,7 +184,44 @@ static void roundView(UIView *view, CGFloat radius) {
     view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
-static void restyleCardContent(UIView *card) {
+static void restyleSystemCardContent(UIView *card) {
+    eachOutsideStrip(card, card, ^BOOL(UIView *v) {
+        CGSize size = v.bounds.size;
+        BOOL square = size.width >= 36 && size.width <= 48 && fabs(size.width - size.height) < 1;
+        if (!square || v.layer.cornerRadius <= 0) return NO;
+        if (v.layer.cornerRadius >= size.width / 2) {
+            if (!sg_cardArtwork) sg_cardArtwork = v;
+            return NO;
+        }
+        UIView *outer = v;
+        for (UIView *u = v; u && u != card && CGSizeEqualToSize(u.bounds.size, size); u = u.superview) {
+            roundView(u, size.width / 2);
+            u.clipsToBounds = YES;
+            outer = u;
+        }
+        sg_cardArtwork = outer;
+        return NO;
+    });
+    __block UIView *progress = sg_progress;
+    if (![progress isDescendantOfView:card]) {
+        progress = nil;
+        eachOutsideStrip(card, card, ^BOOL(UIView *v) {
+            CGRect f = v.frame;
+            if (f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            return progress != nil;
+        });
+        sg_progress = progress;
+    }
+    // Under the text, 226pt on a full width card, shorter on the one in the minimized tab bar.
+    CGRect target = CGRectMake(52, card.bounds.size.height - 6, MAX(0, card.bounds.size.width - 160), 2);
+    if (progress && !CGRectEqualToRect(progress.frame, target)) {
+        progress.frame = target;
+        [progress setNeedsLayout];
+        [progress layoutIfNeeded];
+    }
+}
+
+static void restyleCardContent(UIView *card, BOOL nativeDuration) {
     SGForEachView(card, ^(UIView *v) {
         if (inStrip(v, card)) return;
         CGSize size = v.bounds.size;
@@ -185,22 +239,115 @@ static void restyleCardContent(UIView *card) {
         }
         sg_cardArtwork = outer;
     });
+    // A named native duration slot is positioned separately, never also
+    // selected by the generic short-view heuristic.
+    if (nativeDuration) { sg_progress = nil; return; }
     __block UIView *progress = sg_progress;
     if (![progress isDescendantOfView:card]) {
         progress = nil;
-        SGForEachView(card, ^(UIView *v) {
+        eachOutsideStrip(card, card, ^BOOL(UIView *v) {
             CGRect f = v.frame;
-            if (!progress && !inStrip(v, card) && f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            if (f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            return progress != nil;
         });
         sg_progress = progress;
     }
     // Under the text, 226pt on a full width card, shorter on the one in the minimized tab bar.
-    CGRect target = CGRectMake(52, card.bounds.size.height - 6, MAX(0, card.bounds.size.width - 160), 2);
+    CGRect inCard = CGRectMake(52, card.bounds.size.height - 6, MAX(0, card.bounds.size.width - 160), 2);
+    CGRect target = progress.superview ? [progress.superview convertRect:inCard fromView:card] : CGRectZero;
     if (progress && !CGRectEqualToRect(progress.frame, target)) {
         progress.frame = target;
         [progress setNeedsLayout];
         [progress layoutIfNeeded];
     }
+}
+
+// A single owner for the named duration slot. Keep Spotify's slider and
+// its playback updates intact. Place only the inner drawing wrapper, in its
+// own parent's coordinate system, on the actual glass capsule's lower edge.
+// During the short geometry transition sample both presentation layers;
+// there is no second progress-only spring that can finish before the glass.
+@interface SGRDurationFollower : NSObject
+@property(nonatomic, weak) UIView *duration;
+@property(nonatomic, weak) UIView *glass;
+@property(nonatomic, weak) UIView *track;
+@property(nonatomic, strong) CADisplayLink *link;
+@property(nonatomic) CGRect lastPane, lastTrackBounds;
+@property(nonatomic) CGPoint lastTrackCenter;
+@property(nonatomic) CFTimeInterval until;
+- (void)follow:(UIView *)duration glass:(UIView *)glass;
+@end
+
+@implementation SGRDurationFollower
+- (void)stop {
+    [self.link invalidate];
+    self.link = nil;
+}
+- (BOOL)placePresentation:(BOOL)presentation {
+    UIView *duration = self.duration, *glass = self.glass, *track = self.track;
+    if (!duration.window || duration.window != glass.window || track.superview != duration) return NO;
+    CALayer *d = duration.layer, *g = glass.layer, *t = track.layer;
+    if (presentation && d.presentationLayer && g.presentationLayer && t.presentationLayer) {
+        d = d.presentationLayer;
+        g = g.presentationLayer;
+        t = t.presentationLayer;
+    }
+    CGRect pane = [d convertRect:g.bounds fromLayer:g];
+    CGFloat nativeWidth = CGRectGetWidth(t.bounds), stroke = CGRectGetHeight(t.bounds);
+    CGFloat height = CGRectGetHeight(pane), width = CGRectGetWidth(pane);
+    if (!isfinite(CGRectGetMidX(pane)) || !isfinite(CGRectGetMidY(pane)) ||
+        !isfinite(nativeWidth) || !isfinite(stroke) || !isfinite(height) || !isfinite(width) ||
+        nativeWidth <= 0 || stroke <= 0 || height < 20 || width < 40) return NO;
+    const CGFloat clearance = 1.0;
+    CGFloat radius = MIN(kCardRadius, height / 2);
+    CGFloat inset = MAX(8, SGRTabProgressInset(radius, clearance));
+    CGFloat visibleWidth = MIN(nativeWidth, MAX(1, width - 2 * inset));
+    CGPoint center = CGPointMake(CGRectGetMidX(pane), CGRectGetMaxY(pane) - clearance - stroke / 2);
+    CGAffineTransform placement = CGAffineTransformMake(visibleWidth / nativeWidth, 0, 0, 1,
+        center.x - t.position.x, center.y - t.position.y);
+    if (!CGAffineTransformEqualToTransform(track.transform, placement)) {
+        // Presentation geometry is already interpolated. Avoid animating the
+        // correction again, including on an intervening native layout pass.
+        [UIView performWithoutAnimation:^{ track.transform = placement; }];
+    }
+    return YES;
+}
+- (void)tick:(CADisplayLink *)link {
+    BOOL done = CACurrentMediaTime() >= self.until;
+    if (![self placePresentation:!done] || done) [self stop];
+}
+- (void)follow:(UIView *)duration glass:(UIView *)glass {
+    UIView *track = duration.subviews.firstObject;
+    if (!duration.window || duration.window != glass.window || !track) { [self stop]; return; }
+    CGRect pane = [duration convertRect:glass.bounds fromView:glass];
+    BOOL changed = self.duration != duration || self.glass != glass || self.track != track ||
+        !CGRectEqualToRect(pane, self.lastPane) || !CGRectEqualToRect(track.bounds, self.lastTrackBounds) ||
+        !CGPointEqualToPoint(track.center, self.lastTrackCenter);
+    BOOL first = self.duration != duration || self.track != track || self.glass != glass;
+    self.duration = duration; self.glass = glass; self.track = track;
+    self.lastPane = pane; self.lastTrackBounds = track.bounds; self.lastTrackCenter = track.center;
+    if (first || SGRReduceMotion()) {
+        [self stop];
+        [self placePresentation:NO];
+        return;
+    }
+    if (changed) {
+        self.until = CACurrentMediaTime() + MAX(0.85, UIView.inheritedAnimationDuration + 0.2);
+        if (!self.link) {
+            self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+            self.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+            [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    }
+    [self placePresentation:self.link != nil];
+}
+@end
+
+static void alignDurationProgress(UIView *duration, UIView *glass) {
+    if (!duration || !glass) return;
+    static SGRDurationFollower *follower;
+    if (!follower) follower = [SGRDurationFollower new];
+    [follower follow:duration glass:glass];
 }
 
 // The strip's own pane, a strip high less the gaps, on the card's side the strip is on. It is the card's glass,
@@ -380,9 +527,8 @@ static BOOL inSight(UIView *view, UIView *unit) {
 static void placeText(UIView *page) {
     // The cell lays itself out before its content view places Spotify's text, so the text is placed first.
     [page layoutIfNeeded];
-    __block UIView *unit = nil;
-    SGForEachView(page, ^(UIView *v) {
-        if (!unit && [v.accessibilityIdentifier isEqualToString:kUnitId]) unit = v;
+    UIView *unit = SGFirstView(page, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqualToString:kUnitId];
     });
     // Spotify lays a page out two ways. With a device line under it, the unit's first marquee is "title • artists"
     // and a later one, hidden, holds the artists alone. Without one, the first is the title and the next one in
@@ -527,6 +673,7 @@ void SGRNowPlayingBarFollowTabBar(void) {
     [container.view layoutIfNeeded];
     SGRSnackbarFollowNowPlayingBar();
     SGRTooltipFollowNowPlayingBar();
+    SGRChatComposerFollowTabBar();
 }
 
 CGFloat SGRNowPlayingBarInlineShift(void) {
@@ -677,13 +824,31 @@ static void styleNowPlayingBar(UIViewController *container) {
     // frame stands for it, as before, since that box is padded.
     sg_trackFrame = card || strip ? trackFrame(bar, card, strip, stripFrame, container.view, &stripAbove) : CGRectNull;
     placeInline(container);
+    SGRPlayerAppleMiniConnectIn(bar);
     CGRect frame = trackFrame(bar, card, strip, stripFrame, container.view, &stripAbove);
     if (CGRectIsNull(frame)) return;
 
-    CGFloat radius = MIN(kCardRadius, frame.size.height / 2);
+    BOOL compactGlass = SGRLegacyTabBarOn() && sg_inline != nil;
+    // Preserve artwork and glyph size; the visible pane, film and dim use
+    // the same height/radius as the two neighboring controls.
+    if (compactGlass) {
+        CGFloat midY = CGRectGetMidY(frame);
+        frame.size.height = 48;
+        frame.origin.y = midY - frame.size.height / 2;
+    }
+    CGFloat radius = compactGlass ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
+    UIView *duration = nil;
+    if (SGRLegacyTabBarOn()) {
+        static char kDurationKey;
+        duration = SGFindRemembered(bar, &kDurationKey, ^BOOL(UIView *view) {
+            return [view.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"];
+        });
+    }
     if (card) {
         roundView(card, radius);
-        restyleCardContent(card);
+        if (compactGlass) card.layer.cornerCurve = kCACornerCurveCircular;
+        if (SGRLegacyTabBarOn()) restyleCardContent(card, duration != nil);
+        else restyleSystemCardContent(card);
     }
 
     UIView *glass = SGGlassFor(container.view, &kGlassKey);
@@ -692,12 +857,19 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
-    SGShapeGlass(glass, radius, NO);
+    SGShapeGlass(glass, radius, compactGlass);
+    if (duration) alignDurationProgress(duration, glass);
+    if (SGRLegacyTabBarOn()) glass.layer.cornerCurve = compactGlass || SGUseLegacyGlass() ? kCACornerCurveCircular : kCACornerCurveContinuous;
     // Dimmed as the tab bar's glass is, so the card's text and buttons stand out over a bright page (below iOS 26).
-    SGRDarkenGlass(glass, &kCardDimKey, radius, SGRBarDim);
+    BOOL legacyCapsule = SGRLegacyTabBarOn() && SGUseLegacyGlass();
+    // The iOS 18 fallback's mini player and tab platter should read as the
+    // same glass family; leave native iOS 26 and plain-blur behavior alone.
+    SGRDarkenGlass(glass, &kCardDimKey, radius, legacyCapsule ? 0.63 : SGRBarDim);
     placeStripGlass(container.view, strip, frame, stripAbove);
 
-    SGRGlassFilm(container.view, &kTintKey, glass, radius);
+    UIView *film = SGRGlassFilm(container.view, &kTintKey, glass, radius);
+    if (SGRLegacyTabBarOn()) film.layer.cornerCurve = compactGlass ? kCACornerCurveCircular : kCACornerCurveContinuous;
+    if (legacyCapsule && film) film.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -709,6 +881,24 @@ static void styleNowPlayingBar(UIViewController *container) {
         SGLog(@"now playing card in a Jam: %@ at %@, strip %@ at %@ (bar %@)", card.class, NSStringFromCGRect(frame), strip.class,
               NSStringFromCGRect(SGFrameIn(strip, container.view)), NSStringFromCGRect(bar.frame));
     });
+}
+
+// The interactive opening may hold Spotify's transition snapshot over the
+// real inline NPV for several frames. Once the cancel lands, explicitly
+// restore the real Legacy Glass pane even if Spotify doesn't schedule another
+// layout pass (which otherwise leaves the artwork on an empty background).
+void SGRNowPlayingBarRestoreLegacyCard(void) {
+    UIViewController *container = sg_container;
+    if (!SGUseLegacyGlass() || !container.isViewLoaded || !container.view.window) return;
+    [UIView performWithoutAnimation:^{
+        styleNowPlayingBar(container);
+        UIView *glass = sg_cardGlass;
+        if (!glass || glass.superview != container.view) return;
+        glass.hidden = NO;
+        glass.alpha = 1;
+        glass.layer.opacity = 1;
+        SGRShowGlass(glass, YES);
+    }];
 }
 
 %hook _TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController
@@ -758,6 +948,18 @@ static void styleNowPlayingBar(UIViewController *container) {
 }
 %end
 
+%group SGRLegacyDuration
+%hook _TtC18NowPlaying_BarImpl22DurationViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *duration = ((UIViewController *)self).viewIfLoaded;
+    UIView *host = sg_container.viewIfLoaded;
+    if (SGRLegacyTabBarOn() && host && [duration isDescendantOfView:host] && sg_cardGlass.window)
+        alignDurationProgress(duration, sg_cardGlass);
+}
+%end
+%end
+
 // A page's marquee lays out again when Spotify gives it a new track, which nothing else of the bar's does.
 %hook _TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel
 - (void)layoutSubviews {
@@ -795,8 +997,9 @@ static void restyleAfterPlayer(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
-    // Below iOS 26 only: the redesign's iOS 26 bar stays as it is on main.
     if (SGBelowiOS26()) {
+        Class duration = NSClassFromString(@"NowPlaying_BarImpl.DurationViewController");
+        if (duration) %init(SGRLegacyDuration, _TtC18NowPlaying_BarImpl22DurationViewController = duration);
         [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) { restyleAfterPlayer(); }];
     }

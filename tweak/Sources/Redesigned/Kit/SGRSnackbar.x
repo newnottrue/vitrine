@@ -82,11 +82,11 @@ static UIView *cardOf(UIView *snackbar) {
 
 // The content of a SwiftUI toast: the hosting view its text and action are drawn in.
 static BOOL isHostingView(UIView *view) {
-    return [NSStringFromClass(view.class) containsString:@"_UIHostingView"];
+    return SGClassNamed(view.class, @"_UIHostingView");
 }
 
 static BOOL isActionButton(UIView *view) {
-    return [NSStringFromClass(view.class) containsString:@"SPTSnackbarTextActionButton"];
+    return SGClassNamed(view.class, @"SPTSnackbarTextActionButton");
 }
 
 // The label and the action of the toast's content (SPTSnackbarWithActionView), found among its direct subviews.
@@ -95,28 +95,68 @@ static void contentParts(UIView *content, UIView **label, UIView **action) {
     *action = nil;
     for (UIView *sub in content.subviews) {
         if (isActionButton(sub)) *action = sub;
-        else if (!*label && [NSStringFromClass(sub.class) containsString:@"Label"]) *label = sub;
+        else if (!*label && SGClassNamed(sub.class, @"Label")) *label = sub;
     }
 }
 
 static UILabel *innerLabel(UIView *label) {
-    __block UILabel *found = nil;
-    SGForEachView(label, ^(UIView *view) {
-        if (!found && [view isKindOfClass:UILabel.class]) found = (UILabel *)view;
+    return (UILabel *)SGFirstView(label, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class];
     });
-    return found;
+}
+
+// Encore exposes the complete spoken title before its inner UILabel has been
+// sized for a single line. Use that title as the source of truth on the very
+// first layout pass: a wrapped 56pt label must not decide the capsule width.
+static NSString *queueTitle(UIView *label) {
+    if (!label) return nil;
+    NSString *spoken = [label.accessibilityLabel stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (spoken.length && [spoken caseInsensitiveCompare:@"Added to Queue"] == NSOrderedSame) return spoken;
+    UILabel *text = innerLabel(label);
+    NSString *current = [text.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (current.length && [current caseInsensitiveCompare:@"Added to Queue"] == NSOrderedSame) return current;
+    // In some Spotify builds the UILabel temporarily has only the prefix.
+    if ([current isEqualToString:@"Added to"]) return @"Added to Queue";
+    return nil;
 }
 
 // The action's size: its frame once Spotify has laid it out, its word's until then.
-static CGSize actionSize(UIView *action) {
+// Spotify 9.1.90 creates the Queue action with a 0pt-wide title on the first
+// pass, even though it becomes "Open" (34pt) on the next pass. The Queue toast
+// must reserve *the action's* final width before drawing the capsule, rather
+// than allowing the whole capsule to grow by 34pt after it appears.
+static CGSize actionSize(UIView *action, BOOL queue) {
     UILabel *text = innerLabel(action);
     CGSize fit = text ? [text sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)] : CGSizeZero;
-    return CGSizeMake(MAX(action.bounds.size.width, ceil(fit.width)), MAX(action.bounds.size.height, MAX(ceil(fit.height), 30)));
+    CGFloat width = MAX(action.bounds.size.width, ceil(fit.width));
+    if (queue) {
+        UIButton *button = [action isKindOfClass:UIButton.class] ? (UIButton *)action : nil;
+        NSString *title = button.currentTitle.length ? button.currentTitle : text.text;
+        if (!title.length) title = action.accessibilityLabel;
+        if (!title.length) title = @"Open"; // observed Queue action before Spotify has populated its label
+        UIFont *font = button.titleLabel.font ?: text.font ?: [UIFont systemFontOfSize:13];
+        width = MAX(width, ceil([title sizeWithAttributes:@{NSFontAttributeName: font}].width));
+        // Measured final "Open" UIButtonLabel on the iOS 18.6 / 9.1.90 trace:
+        // 34pt. Keep that intrinsic action width on the first (empty) pass too;
+        // this is NOT a fixed width for the snackbar or any other action.
+        if ([title isEqualToString:@"Open"]) width = MAX(width, 34);
+    }
+    return CGSizeMake(width, MAX(action.bounds.size.height, MAX(ceil(fit.height), 30)));
 }
 
 // How wide the label wants to be within maxWidth (a long one takes all of it and wraps).
 static CGSize labelSize(UIView *label, CGFloat maxWidth) {
     UILabel *text = innerLabel(label);
+    // Use Encore's completed accessibility label, not its transient wrapped
+    // UILabel frame. Both the capsule and the title use this same measurement.
+    NSString *title = queueTitle(label);
+    if (title) {
+        UIFont *font = text.font ?: [UIFont systemFontOfSize:13];
+        CGSize singleLine = [title sizeWithAttributes:@{NSFontAttributeName: font}];
+        if (singleLine.width <= maxWidth) {
+            return CGSizeMake(ceil(singleLine.width), ceil(MAX(singleLine.height, font.lineHeight)));
+        }
+    }
     CGSize size = text ? [text sizeThatFits:CGSizeMake(maxWidth, CGFLOAT_MAX)] : label.bounds.size;
     return CGSizeMake(MIN(ceil(size.width), maxWidth), ceil(size.height));
 }
@@ -131,7 +171,7 @@ static CGFloat trailingPad(UIView *action) {
 static CGFloat cardWidth(UIView *content, CGFloat maxWidth) {
     UIView *label = nil, *action = nil;
     contentParts(content, &label, &action);
-    CGFloat actionWidth = action ? actionSize(action).width + kActionPadX + kLabelGap : 0;
+    CGFloat actionWidth = action ? actionSize(action, queueTitle(label) != nil).width + kActionPadX + kLabelGap : 0;
     CGFloat padRight = trailingPad(action);
     CGFloat room = maxWidth - kPadLeft - padRight - actionWidth;
     CGFloat labelWidth = label ? labelSize(label, MAX(room, 1)).width : 0;
@@ -149,7 +189,7 @@ static void layoutContent(UIView *content) {
     UIView *label = nil, *action = nil;
     contentParts(content, &label, &action);
     CGFloat padRight = trailingPad(action);
-    CGSize actionFit = action ? actionSize(action) : CGSizeZero;
+    CGSize actionFit = action ? actionSize(action, queueTitle(label) != nil) : CGSizeZero;
     CGFloat actionWidth = actionFit.width;
     if (action) {
         CGRect frame = CGRectMake(size.width - padRight - actionWidth, round((size.height - actionFit.height) / 2), actionWidth, actionFit.height);
@@ -216,21 +256,36 @@ static void dressSnackbar(UIView *snackbar) {
     // toast with an action holds an SPTSnackbarWithActionView, the one without a SPTSimpleSnackbarContentView.
     UIView *content = nil;
     for (UIView *sub in card.subviews) {
-        if ([NSStringFromClass(sub.class) containsString:@"SnackbarWithActionView"] || [NSStringFromClass(sub.class) containsString:@"SnackbarContentView"] || isHostingView(sub)) content = sub;
+        if (SGClassNamed(sub.class, @"SnackbarWithActionView") || SGClassNamed(sub.class, @"SnackbarContentView") || isHostingView(sub)) content = sub;
     }
     sg_snackbar = snackbar;
     CGFloat maxWidth = snackbar.bounds.size.width - kSideInset * 2;
     BOOL hosted = content && isHostingView(content);
+    UIView *label = nil, *action = nil;
+    if (content && !hosted) contentParts(content, &label, &action);
+    BOOL queue = action && queueTitle(label) != nil;
     CGFloat width = !content ? maxWidth : hosted ? hostedCardWidth(content, maxWidth) : cardWidth(content, maxWidth);
     // By bounds and centre: the card carries a transform below (the minimized tab bar), and a frame set under one is undefined.
     CGRect bounds = CGRectMake(0, 0, width, snackbar.bounds.size.height);
     CGPoint center = CGPointMake(round((snackbar.bounds.size.width - width) / 2) + width / 2, snackbar.bounds.size.height / 2);
-    if (!CGRectEqualToRect(card.bounds, bounds)) card.bounds = bounds;
-    if (!CGPointEqualToPoint(card.center, center)) card.center = center;
+    void (^placeCard)(void) = ^{
+        if (!CGRectEqualToRect(card.bounds, bounds)) card.bounds = bounds;
+        if (!CGPointEqualToPoint(card.center, center)) card.center = center;
+    };
+    if (queue) [UIView performWithoutAnimation:placeCard];
+    else placeCard();
     followNowPlayingBar(snackbar);
+    // Keep first-frame Queue geometry outside the snackbar's entrance animation.
+    if (queue) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+    }
     UIView *glass = SGRGlassFloatingCard(card, &kGlassKey, &kFilmKey, kMaxRadius);
-    // Dimmed as the tab bar's glass is, so its text stands out over a bright page.
-    SGRDarkenGlass(glass, &kDimKey, MIN(kMaxRadius, bounds.size.height / 2), SGRBarDim);
+    // Retain Spotify's existing toast hooks, matching the newer dark tab
+    // material instead of laying a pale film over its backdrop.
+    SGRDarkenGlass(glass, &kDimKey, MIN(kMaxRadius, bounds.size.height / 2), 0.62);
+    UIView *film = objc_getAssociatedObject(card, &kFilmKey);
+    if (film) film.backgroundColor = [UIColor colorWithWhite:1 alpha:0.045];
 
     // What the card holds follows it, and the label and the button are placed for its width.
     for (UIView *sub in card.subviews) {
@@ -243,12 +298,14 @@ static void dressSnackbar(UIView *snackbar) {
         SGRClearHostedFill(content);
         SGRLightenDrawnText(content);
     } else if (content) {
-        layoutContent(content);
+        if (queue) [UIView performWithoutAnimation:^{ layoutContent(content); }];
+        else layoutContent(content);
     }
     SGRLightenLabels(card, nil);
     SGForEachView(card, ^(UIView *view) {
         if (isActionButton(view)) dressAction(view);
     });
+    if (queue) [CATransaction commit];
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"toast: glass over a card of %@", NSStringFromCGRect(card.bounds)); });

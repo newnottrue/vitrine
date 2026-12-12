@@ -34,12 +34,12 @@ void SGRGlassChip(UIView *chip, UIView *fill, BOOL selected, const void *key) {
 }
 
 static BOOL isChip(UIView *view) {
-    return [NSStringFromClass(view.class) isEqualToString:kChipClass];
+    return SGClassIs(view.class, kChipClass);
 }
 
 static UIView *pillOf(UIView *chip) {
     for (UIView *sub in chip.subviews) {
-        if ([NSStringFromClass(sub.class) isEqualToString:kPillClass]) return sub;
+        if (SGClassIs(sub.class, kPillClass)) return sub;
     }
     return nil;
 }
@@ -47,7 +47,21 @@ static UIView *pillOf(UIView *chip) {
 static void glassChip(UIView *chip) {
     // A chip grows under a finger with the legacy glass (SGGlassInteractive), and every view up to the row clips to
     // its bounds, which cut the grown capsule off at its edges.
-    if (SGUseLegacyGlass()) SGRUnclipUpTo(chip.superview, ^BOOL(UIView *v) { return [NSStringFromClass(v.class) isEqualToString:kRowClass]; });
+    if (SGUseLegacyGlass()) {
+        // GenrePage puts the Encore chip directly in an orthogonal
+        // collection row, not NestedChipsView. Do not remove clipping all
+        // the way up to the app window when that row is missing.
+        BOOL genre = NO;
+        for (UIView *v = chip.superview; v; v = v.superview) {
+            if ([v.accessibilityIdentifier isEqualToString:@"genre-page-view"]) { genre = YES; break; }
+            if ([v isKindOfClass:UIWindow.class]) break;
+        }
+        SGRUnclipUpTo(chip.superview, ^BOOL(UIView *v) {
+            return SGClassIs(v.class, kRowClass) || (genre &&
+                (SGClassIs(v.class, @"_UICollectionViewOrthogonalScrollView") || [v isKindOfClass:UICollectionView.class] ||
+                 [v.accessibilityIdentifier isEqualToString:@"genre-page-view"]));
+        });
+    }
     UIView *pill = pillOf(chip);
     SGRGlassChip(chip, pill, pill && SGRPillIsSelected(pill), &kChipGlassKey);
 }
@@ -59,12 +73,14 @@ static void watchChip(UIView *chip) {
     }
 }
 
+void SGRGlassEncoreChip(UIView *chip) {
+    if (!isChip(chip)) return;
+    glassChip(chip);
+    watchChip(chip);
+}
+
 void SGRGlassChipsIn(UIView *root) {
-    SGForEachView(root, ^(UIView *v) {
-        if (!isChip(v)) return;
-        glassChip(v);
-        watchChip(v);
-    });
+    SGForEachView(root, ^(UIView *view) { SGRGlassEncoreChip(view); });
 }
 
 BOOL SGRIsDressedChipPill(UIView *view) {

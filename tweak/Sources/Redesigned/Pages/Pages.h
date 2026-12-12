@@ -30,7 +30,6 @@
 //
 // The hosted pages that are dressed by what they hold -- Messages, Settings and its sections, Listening stats, Your Premium
 // and the rest -- are listed in Kit/SGRPlainBar.x.
-//
 
 // Every hook installs only while Redesigned UI is on and below iOS 26, where the bars are the system's.
 // Threading: main thread only.
@@ -48,6 +47,8 @@ UIView *SGRGalleryPageOf(UIView *view);
 // Dresses the bar of the navigation controller `page` is in, while `page` is the one on screen: from its layout
 // passes and as it appears. Cheap to call again.
 void SGRDressBarPage(UIViewController *page);
+// Pin the usual controls and mask the whole bar background until the page leaves.
+void SGRDressBarPageClearBackground(UIViewController *page);
 // The same for a page whose bar has no title (the profile's Add playlist page: an empty SwiftUI item in the title control):
 // Back is pinned and the blur is gone as above, and the title carries no capsule, however the control is laid out.
 // Given back with the rest, by SGRUndressBarPage.
@@ -97,3 +98,6 @@ void SGRDressBarPagesFound(SGRBarPageFind find, SGRBarStyle style);
 // behind the last response and the footer go, and any card, bubble or field the views' own passes have not met yet is dressed.
 // Cheap to call again; below iOS 26 only.
 void SGRAIPlaylistDressChat(UIView *page);
+
+void SGRChatComposerFollowTabBar(void);
+void SGRClearPageNavigationAppearance(UIViewController *page);

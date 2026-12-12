@@ -80,17 +80,12 @@ static void glassCapsule(UIView *control, UIColor *film, UIColor *text) {
     if (text) recolorLabels(control, text);
 }
 
-static BOOL nameHasSuffix(UIView *view, NSString *suffix) {
-    return [NSStringFromClass(view.class) hasSuffix:suffix];
-}
-
 static UIColor *whiteFilm(void) { return [UIColor colorWithWhite:1 alpha:0.8]; }
 static UIColor *greenFilm(void) { return [UIColor colorWithRed:0.215 green:0.949 blue:0 alpha:0.42]; }
 
 #pragma mark - Eat this playlist
 
 static void dressSnakeBar(UIViewController *page) {
-    if (!SGBelowiOS26()) return;
     UINavigationBar *bar = page.navigationController.navigationBar;
     UIView *view = page.viewIfLoaded;
     if (!bar || !view.window) return;
@@ -126,7 +121,7 @@ static void dressSnake(UIViewController *page) {
     if (!root.window) return;
     dressSnakeBar(page);
     SGForEachView(root, ^(UIView *v) {
-        if (nameHasSuffix(v, @"CallToActionButton") || [v.accessibilityIdentifier isEqualToString:@"Components.UI.PrimaryButton"]) {
+        if (SGClassEndsWith(v.class, @"CallToActionButton") || [v.accessibilityIdentifier isEqualToString:@"Components.UI.PrimaryButton"]) {
             glassCapsule(v, greenFilm(), UIColor.whiteColor);
         }
     });
@@ -136,9 +131,16 @@ static void dressSnake(UIViewController *page) {
 
 static void dressCode(UIViewController *page) {
     UIView *root = page.viewIfLoaded;
+    if (!root || page.isMovingFromParentViewController || page.isBeingDismissed ||
+        page.navigationController.isBeingDismissed) return;
+    // The outer sheet may already exist before the code view is attached to
+    // a window. Dress it on the earliest available pass, not after its first
+    // visible frame. Outside a Navigation sheet this is a no-op.
+    UIView *pane = SGRSheetPaneOf(root);
+    if (SGRGlassSheetChrome(root)) SGRKeepCodeSheetClear(root, pane);
     if (!root.window) return;
     SGForEachView(root, ^(UIView *v) {
-        if (nameHasSuffix(v, @"Button7Primary")) glassCapsule(v, whiteFilm(), nil);
+        if (SGClassEndsWith(v.class, @"Button7Primary")) glassCapsule(v, whiteFilm(), nil);
     });
 }
 
@@ -148,24 +150,27 @@ static void dressCoverArt(UIView *page) {
     if (!page.window) return;
     for (UIView *sub in page.subviews) {
         // The cross: the Tertiary button at the top-left of the page, the one directly under it.
-        if (nameHasSuffix(sub, @"Button8Tertiary") && CGRectGetMinY(sub.frame) < 120 && sub.bounds.size.width < 80) {
+        if (SGClassEndsWith(sub.class, @"Button8Tertiary") && CGRectGetMinY(sub.frame) < 120 && sub.bounds.size.width < 80) {
             SGRGlassInside(sub, &kButtonGlassKey, SGRGlassCircleSize);
             if (sub.clipsToBounds) sub.clipsToBounds = NO;
         }
     }
     SGForEachView(page, ^(UIView *v) {
-        if (nameHasSuffix(v, @"Button7Primary")) glassCapsule(v, whiteFilm(), nil);
+        if (SGClassEndsWith(v.class, @"Button7Primary")) glassCapsule(v, whiteFilm(), nil);
     });
 }
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    // Below iOS 26 only: on iOS 26 these screens keep the look they have on main.
     if (!SGBelowiOS26()) return;
     // Again as Spotify builds the screen: the Try again button only exists once the game is lost, and the bar's
     // buttons are laid out after the controller's own pass.
     SGRPassSwiftController(@"PlaylistCuration_CoverArtSnakeImpl", @"SnakeViewController", ^(UIViewController *c) { dressSnake(c); });
-    SGRPassSwiftController(@"Scannables_ScannablesImpl", @"ScannablesImageViewController", ^(UIViewController *c) { dressCode(c); });
+    Class code = SGRSwiftClass(@"Scannables_ScannablesImpl", @"ScannablesImageViewController");
+    if (code) {
+        SGRPassController(code, ^(UIViewController *c) { dressCode(c); });
+        SGRPassControllerGoing(code, ^(UIViewController *c) { SGRStopKeepingCodeSheetClear(c.viewIfLoaded); });
+    }
     Class cover = SGRSwiftClass(@"PlaylistArtwork_EditPlaylistCoverArtPageImpl", @"EditPlaylistCoverArtView");
     if (cover) {
         SGRPassView(cover, ^(UIView *v) { dressCoverArt(v); });

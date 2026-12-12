@@ -25,17 +25,20 @@
 
 static char kDiscKey, kGlassKey, kFacepileGlassKey;
 
-// The disc: the one square plain view in the row with nothing in it, 40 to 80pt across. Found once; once it holds the glass it has a
+// Found once; once it holds the glass it has a
 // subview, so it is known from the row afterwards, not by its look.
 static UIView *plusDisc(UIView *row) {
     UIView *known = objc_getAssociatedObject(row, &kDiscKey);
     if (known && [known isDescendantOfView:row]) return known;
     __block UIView *found = nil;
-    SGForEachView(row, ^(UIView *view) {
-        if (found || view == row || ![view isMemberOfClass:UIView.class] || view.subviews.count) return;
+    SGFirstView(row, ^BOOL(UIView *view) {
+        if (view == row || ![view isMemberOfClass:UIView.class] || view.subviews.count) return NO;
         CGSize size = view.bounds.size;
-        if (size.width < 40 || size.width > 80 || fabs(size.width - size.height) > 0.5) return;
+        // The drawer's current mini profile-card plus is 32pt. Keep the
+        // previous 48–64pt account-picker discs supported unchanged.
+        if (size.width < 30 || size.width > 80 || fabs(size.width - size.height) > 0.5) return NO;
         found = view;
+        return found != nil;
     });
     if (found) objc_setAssociatedObject(row, &kDiscKey, found, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return found;
@@ -48,6 +51,11 @@ static BOOL dressPlus(UIView *row) {
     if (!disc || disc.bounds.size.width < 1 || disc.bounds.size.height < 1) return NO;
     SGRHoldClear(disc);
     SGRGlassFlatBox(disc, &kGlassKey, YES);
+    if (disc.bounds.size.width < 40) {
+        // In the drawer the 32pt circle lies inside a clipping AccountListCollectionView.
+        // The glass must be able to grow on press and return without being cut square.
+        SGRUnclipUpTo(disc, ^BOOL(UIView *v) { return [v isKindOfClass:UICollectionView.class]; });
+    }
     return YES;
 }
 
@@ -64,7 +72,7 @@ static Class sDrawerCell;
 static BOOL inAccountFacepile(UIView *icon) {
     int depth = 0;
     for (UIView *v = icon.superview; v && depth < 8; v = v.superview, depth++) {
-        if ([NSStringFromClass(v.class) containsString:@"AccountSwitching"]) return YES;
+        if (SGClassNamed(v.class, @"AccountSwitching")) return YES;
     }
     return NO;
 }

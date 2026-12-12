@@ -8,6 +8,7 @@
     scripts/phone.py longpress --id X [--duration 1]
     scripts/phone.py swipe --from X,Y --to X,Y [--duration 0.2]     # or a view and --by DX,DY; a quick one flings
     scripts/phone.py swipe --id X --by 0,-300 --drag 1              # a slow drag held still before letting go
+    scripts/phone.py swipe --from X,Y --to X,Y --drag 1 --press 0.6 # held still first: a table row's reorder handle
     scripts/phone.py scroll [--id X | --at X,Y] --by 0,400 [--animated 1]   # the page's list when no view is named
     scripts/phone.py type "some text"                  # into the first responder (tap a field first)
     scripts/phone.py player.open | player.close | player.more
@@ -15,6 +16,7 @@
     scripts/phone.py play | pause | next
     scripts/phone.py seek 42 | seek --by -15            # to a position, or by an amount as Spotify's relative seeks do
     scripts/phone.py speed 1.5                         # playback speed, 1 when normal
+    scripts/phone.py gain 0                            # the mod's output gain, 0 to 1 (mutes a simulator test run)
     scripts/phone.py sing 1                            # Karaoke on (0 off)
     scripts/phone.py landscape 1                       # the redesign's landscape lyrics up (0 down), no turn needed
     scripts/phone.py lossless anchor --path P | lossless check | lossless stop   # a local FLAC in place of Spotify's sound
@@ -74,7 +76,7 @@ def token():
         sys.exit(f"no PHONE_TOKEN and no token in {LOG}: run once over the cable, or read it from the app's log")
     return found[-1]
 # The argument a command takes without a flag.
-POSITIONAL = {"type": "text", "menu.pick": "title", "seek": "seconds", "speed": "arg", "sing": "arg", "lossless": "arg", "tab": "arg", "settings.page": "title"}
+POSITIONAL = {"type": "text", "menu.pick": "title", "seek": "seconds", "speed": "arg", "gain": "arg", "sing": "arg", "lossless": "arg", "tab": "arg", "settings.page": "title"}
 
 
 def port_open():
